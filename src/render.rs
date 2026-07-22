@@ -2,14 +2,12 @@ use std::borrow::Cow;
 
 use bevy::{
     asset::{load_internal_asset, uuid_handle},
-    core_pipeline::core_3d::Transparent3d,
+    core_pipeline::core_3d::{Transparent3d, TransparentSortingInfo3d},
     ecs::{
         query::ROQueryItem,
         system::lifetimeless::{Read, SRes},
         system::SystemParamItem,
     },
-    image::BevyDefault,
-    pbr::MeshPipelineKey,
     prelude::*,
     render::{
         render_phase::{
@@ -27,7 +25,7 @@ use bevy::{
         },
         renderer::{RenderDevice, RenderQueue},
         sync_world::RenderEntity,
-        view::{ExtractedView, RenderVisibleEntities, ViewTarget},
+        view::{ExtractedView, RenderVisibleEntities},
         Extract, ExtractSchedule, Render, RenderApp, RenderSystems,
     },
 };
@@ -413,31 +411,37 @@ fn queue_infinite_grids(
             continue;
         };
 
-        let mesh_key = MeshPipelineKey::from_hdr(view.hdr);
         let pipeline_id = pipelines.specialize(
             &pipeline_cache,
             &pipeline,
             GridPipelineKey {
-                mesh_key,
+                target_format: view.target_format,
                 sample_count: msaa.samples(),
             },
         );
-        for &entity in entities.iter::<InfiniteGridSettings>() {
+        let Some(visible_grids) = entities.get::<InfiniteGridSettings>() else {
+            continue;
+        };
+        for (render_entity, main_entity) in visible_grids.iter_visible() {
             if !infinite_grids
-                .get(entity.0)
+                .get(*render_entity)
                 .map(|grid| plane_check(&grid.transform, view.world_from_view.translation()))
                 .unwrap_or(false)
             {
                 continue;
             }
-            phase.items.push(Transparent3d {
+            phase.add_retained(Transparent3d {
                 pipeline: pipeline_id,
-                entity,
+                entity: (*render_entity, *main_entity),
                 draw_function: draw_function_id,
                 distance: f32::NEG_INFINITY,
                 batch_range: 0..1,
                 extra_index: PhaseItemExtraIndex::None,
                 indexed: false,
+                sorting_info: TransparentSortingInfo3d::Sorted {
+                    mesh_center: Vec3::ZERO,
+                    depth_bias: 0.0,
+                },
             });
         }
     }
@@ -489,7 +493,7 @@ impl FromWorld for InfiniteGridPipeline {
 
 #[derive(Hash, PartialEq, Eq, Clone, Copy)]
 pub struct GridPipelineKey {
-    mesh_key: MeshPipelineKey,
+    target_format: TextureFormat,
     sample_count: u32,
 }
 
@@ -497,16 +501,10 @@ impl SpecializedRenderPipeline for InfiniteGridPipeline {
     type Key = GridPipelineKey;
 
     fn specialize(&self, key: Self::Key) -> RenderPipelineDescriptor {
-        let format = if key.mesh_key.contains(MeshPipelineKey::HDR) {
-            ViewTarget::TEXTURE_FORMAT_HDR
-        } else {
-            TextureFormat::bevy_default()
-        };
-
         RenderPipelineDescriptor {
             label: Some(Cow::Borrowed("grid-render-pipeline")),
             layout: vec![self.view_layout.clone(), self.infinite_grid_layout.clone()],
-            push_constant_ranges: Vec::new(),
+            immediate_size: 0,
             vertex: VertexState {
                 shader: GRID_SHADER_HANDLE,
                 shader_defs: vec![],
@@ -524,8 +522,8 @@ impl SpecializedRenderPipeline for InfiniteGridPipeline {
             },
             depth_stencil: Some(DepthStencilState {
                 format: TextureFormat::Depth32Float,
-                depth_write_enabled: false,
-                depth_compare: CompareFunction::Greater,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(CompareFunction::Greater),
                 stencil: StencilState {
                     front: StencilFaceState::IGNORE,
                     back: StencilFaceState::IGNORE,
@@ -548,7 +546,7 @@ impl SpecializedRenderPipeline for InfiniteGridPipeline {
                 shader_defs: vec![],
                 entry_point: Some(Cow::Borrowed("fragment")),
                 targets: vec![Some(ColorTargetState {
-                    format,
+                    format: key.target_format,
                     blend: Some(BlendState::ALPHA_BLENDING),
                     write_mask: ColorWrites::ALL,
                 })],

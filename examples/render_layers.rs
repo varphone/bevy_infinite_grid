@@ -1,4 +1,7 @@
-use bevy::{camera::visibility::RenderLayers, prelude::*, render::view::Hdr};
+use bevy::{
+    camera::{visibility::RenderLayers, Hdr},
+    prelude::*,
+};
 use bevy_infinite_grid::{InfiniteGridBundle, InfiniteGridPlugin};
 
 fn main() {

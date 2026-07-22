@@ -1,4 +1,4 @@
-use bevy::{prelude::*, render::view::Hdr};
+use bevy::{camera::Hdr, prelude::*};
 use bevy_infinite_grid::{InfiniteGridBundle, InfiniteGridPlugin};
 use camera_controller::{CameraController, CameraControllerPlugin};
 
